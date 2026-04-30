@@ -49,6 +49,9 @@ export class GameEngine {
   private ballTrail: Vector2[] = [];
   private readonly TRAIL_LENGTH = 8;
   
+  private rimCollisionSinceLastShot: boolean = false;
+  private backboardCollisionSinceLastShot: boolean = false;
+  
   constructor(canvas: HTMLCanvasElement, config: GameConfig) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d')!;
@@ -135,12 +138,16 @@ export class GameEngine {
     };
     
     this.ballTrail = [];
+    this.rimCollisionSinceLastShot = false;
+    this.backboardCollisionSinceLastShot = false;
   }
   
   resetBall(): void {
     this.ball = this.createBall();
     this.previousBallState = null;
     this.ballTrail = [];
+    this.rimCollisionSinceLastShot = false;
+    this.backboardCollisionSinceLastShot = false;
   }
   
   update(): { collision: boolean; score: boolean } {
@@ -485,6 +492,7 @@ export class GameEngine {
     
     this.reflectVelocity(normalX, normalY, this.backboardMaterial);
     
+    this.backboardCollisionSinceLastShot = true;
     return true;
   }
   
@@ -524,6 +532,10 @@ export class GameEngine {
       this.reflectVelocity(normalX, normalY, this.rimMaterial);
     }
     
+    if (collided) {
+      this.rimCollisionSinceLastShot = true;
+    }
+    
     return collided;
   }
   
@@ -555,40 +567,68 @@ export class GameEngine {
     const ball = this.ball;
     const hoop = this.hoop;
     
+    if (ball.isScored) {
+      return false;
+    }
+    
     const hoopLeft = hoop.x + hoop.rimRadius;
     const hoopRight = hoop.x + hoop.width - hoop.rimRadius;
-    const hoopCenterY = hoop.y;
+    const hoopPlaneY = hoop.y;
+    
+    const ballRadius = ball.radius;
     
     if (!this.previousBallState) {
-      const isWithinX = ball.x > hoopLeft && ball.x < hoopRight;
-      const isBelowRim = ball.y > hoopCenterY + ball.radius * 0.5;
-      
-      return isWithinX && isBelowRim && !ball.isScored;
+      return false;
     }
     
+    const prevX = this.previousBallState.x;
     const prevY = this.previousBallState.y;
+    const currX = ball.x;
     const currY = ball.y;
+    const currVy = ball.vy;
     
-    const wasAbove = prevY < hoopCenterY - ball.radius * 0.3;
-    const isNowBelow = currY > hoopCenterY + ball.radius * 0.5;
+    const wasAboveRim = prevY < hoopPlaneY - ballRadius * 0.3;
+    const isNowBelowRim = currY > hoopPlaneY + ballRadius * 0.5;
     
-    const prevWithinX = this.previousBallState.x > hoopLeft && this.previousBallState.x < hoopRight;
-    const currWithinX = ball.x > hoopLeft && ball.x < hoopRight;
+    const isMovingDown = currVy > 0;
     
-    if (wasAbove && isNowBelow) {
-      if (prevWithinX || currWithinX) {
-        return true;
-      }
+    if (!(wasAboveRim && isNowBelowRim && isMovingDown)) {
+      return false;
+    }
+    
+    const t = (hoopPlaneY - prevY) / (currY - prevY);
+    
+    if (t < 0 || t > 1) {
+      return false;
+    }
+    
+    const xAtCrossing = prevX + t * (currX - prevX);
+    
+    const isWithinCylinder = 
+      xAtCrossing > hoopLeft + ballRadius * 0.1 && 
+      xAtCrossing < hoopRight - ballRadius * 0.1;
+    
+    if (!isWithinCylinder) {
+      return false;
+    }
+    
+    const wasWithinX = prevX > hoopLeft && prevX < hoopRight;
+    const isWithinX = currX > hoopLeft && currX < hoopRight;
+    
+    if (!(wasWithinX || isWithinX)) {
+      const ballLeft = xAtCrossing - ballRadius;
+      const ballRight = xAtCrossing + ballRadius;
       
-      const t = (hoopCenterY - prevY) / (currY - prevY);
-      const xAtCrossing = this.previousBallState.x + t * (ball.x - this.previousBallState.x);
+      const significantOverlap = 
+        ballRight > hoopLeft + ballRadius * 0.3 && 
+        ballLeft < hoopRight - ballRadius * 0.3;
       
-      if (xAtCrossing > hoopLeft && xAtCrossing < hoopRight) {
-        return true;
+      if (!significantOverlap) {
+        return false;
       }
     }
     
-    return false;
+    return true;
   }
   
   private checkScore(prevY: number): boolean {
